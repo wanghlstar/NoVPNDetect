@@ -4,6 +4,7 @@ import io.github.libxposed.api.XposedModule
 import me.hoshino.novpndetect.XHook
 import me.hoshino.novpndetect.util.getRandomString
 import java.net.NetworkInterface
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 class HookNetworkInterface(module: XposedModule, loader: ClassLoader) : XHook(module, loader) {
@@ -47,6 +48,20 @@ class HookNetworkInterface(module: XposedModule, loader: ClassLoader) : XHook(mo
                 val iface = chain.thisObject as? NetworkInterface
                 val current = iface?.name
                 if (current != null && renamed.containsValue(current)) false else chain.proceed()
+            }
+        }
+
+        // Hide VPN interfaces from NetworkInterface.getNetworkInterfaces() enumeration.
+        methods(cls, "getNetworkInterfaces").forEach { method ->
+            if (method.parameterTypes.isNotEmpty()) return@forEach
+            install(method) { chain ->
+                val result = chain.proceed()
+                if (result !is java.util.Enumeration<*>) return@install result
+                val kept = Collections.list(result).filterNot { iface ->
+                    val current = (iface as? NetworkInterface)?.name
+                    current != null && renamed.containsValue(current)
+                }
+                Collections.enumeration(kept)
             }
         }
     }
