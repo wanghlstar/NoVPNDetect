@@ -1,94 +1,72 @@
 package me.hoshino.novpndetect.hooks
 
 import android.net.NetworkCapabilities
-import android.util.Log
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedHelpers
-import me.hoshino.novpndetect.TAG
+import io.github.libxposed.api.XposedModule
 import me.hoshino.novpndetect.XHook
 import java.net.NetworkInterface
 
-class HookNetworkCapabilities : XHook {
-
-    override val targetKlass: String
-        get() = "android.os.NetworkCapabilities"
+class HookNetworkCapabilities(module: XposedModule, loader: ClassLoader) : XHook(module, loader) {
 
     override fun injectHook() {
-        hookHasTransport()
-        hookGetCapabilities()
-        hookHasCapability()
-    }
+        val cls = findClass("android.net.NetworkCapabilities") ?: return
 
-    private fun hookHasTransport() {
-        XposedHelpers.findAndHookMethod(NetworkCapabilities::class.java, "hasTransport", Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkCapabilities.hasTransport(${param.args[0]})")
-
-                var probablyTransport = NetworkCapabilities.TRANSPORT_WIFI
-                val interfaces = NetworkInterface.getNetworkInterfaces()
-                if(interfaces != null) {
-                    for (iface in interfaces) {
-                        if (!iface.isUp || iface.isLoopback)
-                            continue
-
-                        if (iface.name.contains("wlan")) {
-                            probablyTransport = NetworkCapabilities.TRANSPORT_WIFI
-                            break
-                        } else if (iface.name.contains("rmnet_data")) {
-                            probablyTransport = NetworkCapabilities.TRANSPORT_CELLULAR
-                            break
-                        } else if (iface.name.contains("eth")) {
-                            probablyTransport = NetworkCapabilities.TRANSPORT_ETHERNET
-                            break
-                        }
-                    }
-                }
-
-                if (param.args[0] == NetworkCapabilities.TRANSPORT_VPN)
-                    param.result = false
-                else if(param.args[0] == probablyTransport)
-                    param.result = true
+        methods(cls, "hasTransport").forEach { method ->
+            if (method.parameterTypes.size != 1 || method.parameterTypes[0] != Int::class.javaPrimitiveType) {
+                return@forEach
             }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkCapabilities.hasTransport(${param.args[0]}) -> ${param.result}")
-            }
-        })
-    }
-
-    private fun hookGetCapabilities() {
-        XposedHelpers.findAndHookMethod(NetworkCapabilities::class.java, "getCapabilities", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkCapabilities.getCapabilities() -> ${param.result}")
-                param.result ?: return
-                val result = param.result as IntArray
-                if (!result.contains(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
-                    val newResult = IntArray(result.size + 1)
-                    result.forEachIndexed { index, i ->
-                        newResult[index] = i
-                    }
-                    newResult[newResult.size - 1] = NetworkCapabilities.NET_CAPABILITY_NOT_VPN
-                    param.result = newResult
+            install(method) { chain ->
+                when (val transport = chain.getArg(0) as Int) {
+                    NetworkCapabilities.TRANSPORT_VPN -> false
+                    probablyTransport() -> true
+                    else -> chain.proceed()
                 }
             }
-        })
+        }
+
+        methods(cls, "getCapabilities").forEach { method ->
+            install(method) { chain ->
+                val result = chain.proceed()
+                if (result is IntArray && !result.contains(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                    result + NetworkCapabilities.NET_CAPABILITY_NOT_VPN
+                } else {
+                    result
+                }
+            }
+        }
+
+        methods(cls, "hasCapability").forEach { method ->
+            if (method.parameterTypes.size != 1 || method.parameterTypes[0] != Int::class.javaPrimitiveType) {
+                return@forEach
+            }
+            install(method) { chain ->
+                when (chain.getArg(0) as Int) {
+                    NetworkCapabilities.NET_CAPABILITY_NOT_VPN,
+                    NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                    NetworkCapabilities.NET_CAPABILITY_VALIDATED -> true
+
+                    else -> chain.proceed()
+                }
+            }
+        }
     }
 
-    private fun hookHasCapability() {
-        XposedHelpers.findAndHookMethod(NetworkCapabilities::class.java, "hasCapability", Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkCapabilities.hasCapability(${param.args[0]})")
-                if (param.args[0] == NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    param.result = true
-                else if(param.args[0] == NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    param.result = true
-                else if(param.args[0] == NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    param.result = true
+    private fun probablyTransport(): Int {
+        var transport = NetworkCapabilities.TRANSPORT_WIFI
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return transport
+        for (iface in interfaces) {
+            if (!iface.isUp || iface.isLoopback) continue
+            val name = iface.name
+            if (name.contains("wlan")) {
+                transport = NetworkCapabilities.TRANSPORT_WIFI
+                break
+            } else if (name.contains("rmnet_data")) {
+                transport = NetworkCapabilities.TRANSPORT_CELLULAR
+                break
+            } else if (name.contains("eth")) {
+                transport = NetworkCapabilities.TRANSPORT_ETHERNET
+                break
             }
-
-            override fun afterHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkCapabilities.hasCapability(${param.args[0]}) -> ${param.result}")
-            }
-        })
+        }
+        return transport
     }
 }

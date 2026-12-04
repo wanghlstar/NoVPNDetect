@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">NoVPNDetect</string>
+    <string name="xposed_description">Prevent some apps from detecting your VPN connection (libxposed API 101/102)</string>
 </resources>

@@ -1,77 +1,53 @@
 package me.hoshino.novpndetect.hooks
 
-import android.util.Log
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedHelpers
-import me.hoshino.novpndetect.TAG
+import io.github.libxposed.api.XposedModule
 import me.hoshino.novpndetect.XHook
 import me.hoshino.novpndetect.util.getRandomString
 import java.net.NetworkInterface
+import java.util.concurrent.ConcurrentHashMap
 
-class HookNetworkInterface : XHook {
+class HookNetworkInterface(module: XposedModule, loader: ClassLoader) : XHook(module, loader) {
 
-    private val renamedInterfaces = HashMap<String, String>()
+    private val renamed = ConcurrentHashMap<String, String>()
 
-    override val targetKlass: String
-        get() = "android.net.NetworkInterface"
+    private fun isVpnName(name: String): Boolean =
+        name.startsWith("tun") || name.startsWith("ppp") ||
+            name.startsWith("pptp") || name.startsWith("wg")
 
     override fun injectHook() {
-        hookGetName()
-        hookIsVirtual()
-        hookGetByName()
-        hookIsUp()
-    }
+        val cls = findClass("java.net.NetworkInterface") ?: return
 
-    private fun hookIsVirtual() {
-        XposedHelpers.findAndHookMethod(NetworkInterface::class.java, "isVirtual", object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkInterface.isVirtual")
-                // VPNs are always virtual
-                param.result = false
-            }
-        })
-    }
+        methods(cls, "isVirtual").forEach { method ->
+            install(method) { false }
+        }
 
-    private fun hookGetName() {
-        XposedHelpers.findAndHookMethod(NetworkInterface::class.java, "getName", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkInterface.getName (${param.result})")
-                // breaks VPN name detection
-                if (param.result is String) {
-                    val name = param.result as String
-                    if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("pptp")) {
-                        if(!renamedInterfaces.contains(name))
-                            renamedInterfaces[name] = getRandomString(name.length)
-                        param.result = renamedInterfaces[name]
-                    }
+        methods(cls, "getName").forEach { method ->
+            install(method) { chain ->
+                val result = chain.proceed()
+                if (result is String && isVpnName(result)) {
+                    renamed.getOrPut(result) { getRandomString(result.length) }
                 } else {
-                    Log.e(TAG, "NetworkInterface.getName: result is not String")
+                    result
                 }
             }
-        })
-    }
+        }
 
-    private fun hookGetByName() {
-        XposedHelpers.findAndHookMethod(NetworkInterface::class.java, "getByName", String::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkInterface.getByName (${param.args[0]})")
-                val name = param.args[0] as String
-                if(!renamedInterfaces.contains(name))
-                    param.args[0] = renamedInterfaces[name]
-                else if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("pptp"))
-                    param.result = null
+        methods(cls, "getByName").forEach { method ->
+            if (method.parameterTypes.size != 1 || method.parameterTypes[0] != String::class.java) {
+                return@forEach
             }
-        })
-    }
+            install(method) { chain ->
+                val name = chain.getArg(0) as? String
+                if (name != null && isVpnName(name)) null else chain.proceed()
+            }
+        }
 
-    private fun hookIsUp() {
-        XposedHelpers.findAndHookMethod(NetworkInterface::class.java, "isUp", object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                val name = (param.thisObject as NetworkInterface).name
-                Log.i(TAG, "NetworkInterface.isUp() on interface $name")
-                if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("pptp"))
-                    param.result = false
+        methods(cls, "isUp").forEach { method ->
+            install(method) { chain ->
+                val iface = chain.thisObject as? NetworkInterface
+                val current = iface?.name
+                if (current != null && renamed.containsValue(current)) false else chain.proceed()
             }
-        })
+        }
     }
 }

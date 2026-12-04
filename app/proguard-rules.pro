@@ -22,3 +22,10 @@
 
 -keep class me.hoshino.novpndetect.**
 -keepclassmembers class me.hoshino.novpndetect.**
+
+# libxposed modern API (API 101/102)
+-dontwarn io.github.libxposed.annotation.**
+-adaptresourcefilecontents META-INF/xposed/java_init.list
+-keep,allowoptimization public class * extends io.github.libxposed.api.XposedModule {
+    public <init>();
+}

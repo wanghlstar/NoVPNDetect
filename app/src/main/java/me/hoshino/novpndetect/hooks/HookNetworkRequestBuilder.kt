@@ -2,41 +2,39 @@ package me.hoshino.novpndetect.hooks
 
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.util.Log
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedHelpers
-import me.hoshino.novpndetect.TAG
+import io.github.libxposed.api.XposedModule
 import me.hoshino.novpndetect.XHook
 
-class HookNetworkRequestBuilder : XHook {
-
-    override val targetKlass: String
-        get() = "android.net.NetworkRequest.Builder"
+class HookNetworkRequestBuilder(module: XposedModule, loader: ClassLoader) : XHook(module, loader) {
 
     override fun injectHook() {
-        hookAddCapability()
-        hookAddTransportType()
-    }
+        val cls = findClass("android.net.NetworkRequest\$Builder") ?: return
 
-    private fun hookAddCapability() {
-        XposedHelpers.findAndHookMethod(NetworkRequest.Builder::class.java, "addCapability", Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkRequest.Builder.addCapability(${param.args[0]})")
-                if (param.args[0] == NetworkCapabilities.NET_CAPABILITY_NOT_VPN) {
-                    param.result = param.thisObject
+        methods(cls, "addCapability").forEach { method ->
+            if (method.parameterTypes.size != 1 || method.parameterTypes[0] != Int::class.javaPrimitiveType) {
+                return@forEach
+            }
+            install(method) { chain ->
+                if (chain.getArg(0) == NetworkCapabilities.NET_CAPABILITY_NOT_VPN) {
+                    chain.thisObject
+                } else {
+                    chain.proceed()
                 }
             }
-        })
-    }
+        }
 
-    private fun hookAddTransportType() {
-        XposedHelpers.findAndHookMethod(NetworkRequest.Builder::class.java, "addTransportType", Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "NetworkRequest.Builder.addTransportType(${param.args[0]})")
-                if (param.args[0] != NetworkCapabilities.TRANSPORT_VPN) {
-                    (param.thisObject as NetworkRequest.Builder).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-                }
+        methods(cls, "addTransportType").forEach { method ->
+            if (method.parameterTypes.size != 1 || method.parameterTypes[0] != Int::class.javaPrimitiveType) {
+                return@forEach
             }
-        })
+            install(method) { chain ->
+                val type = chain.getArg(0) as Int
+                if (type != NetworkCapabilities.TRANSPORT_VPN) {
+                    (chain.thisObject as? NetworkRequest.Builder)
+                        ?.addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                }
+                chain.proceed()
+            }
+        }
     }
 }

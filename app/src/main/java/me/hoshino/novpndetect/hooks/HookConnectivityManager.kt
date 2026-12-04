@@ -1,68 +1,21 @@
 package me.hoshino.novpndetect.hooks
 
-import android.app.PendingIntent
 import android.net.ConnectivityManager
-import android.net.NetworkRequest
-import android.os.Handler
-import android.util.Log
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedHelpers
-import me.hoshino.novpndetect.TAG
+import io.github.libxposed.api.XposedModule
 import me.hoshino.novpndetect.XHook
 
-class HookConnectivityManager : XHook {
-
-    override val targetKlass: String
-        get() = "android.net.ConnectivityManager"
+class HookConnectivityManager(module: XposedModule, loader: ClassLoader) : XHook(module, loader) {
 
     override fun injectHook() {
-        hookNetworkInfo()
-        hookRequestNetwork()
-        // TODO: will apps detect VPN from isVpnLockdownEnabled?
-    }
+        val cls = findClass("android.net.ConnectivityManager") ?: return
 
-    private fun hookNetworkInfo() {
-        XposedHelpers.findAndHookMethod(ConnectivityManager::class.java, "getNetworkInfo", Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "ConnectivityManager.getNetworkInfo (${param.args[0]})")
-                if (param.args[0] == ConnectivityManager.TYPE_VPN) {
-                    param.result = null
-                }
+        methods(cls, "getNetworkInfo").forEach { method ->
+            if (method.parameterTypes.size != 1 || method.parameterTypes[0] != Int::class.javaPrimitiveType) {
+                return@forEach
             }
-        })
-    }
-
-    private fun hookRequestNetwork() {
-        // For debug purposes only
-
-        XposedHelpers.findAndHookMethod(ConnectivityManager::class.java, "requestNetwork", NetworkRequest::class.java, ConnectivityManager.NetworkCallback::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "ConnectivityManager.requestNetwork (${param.args[0]}, ${param.args[1]})")
+            install(method) { chain ->
+                if (chain.getArg(0) == ConnectivityManager.TYPE_VPN) null else chain.proceed()
             }
-        })
-
-        XposedHelpers.findAndHookMethod(ConnectivityManager::class.java, "requestNetwork", NetworkRequest::class.java, ConnectivityManager.NetworkCallback::class.java, Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "ConnectivityManager.requestNetwork (${param.args[0]}, ${param.args[1]}, ${param.args[2]})")
-            }
-        })
-
-        XposedHelpers.findAndHookMethod(ConnectivityManager::class.java, "requestNetwork", NetworkRequest::class.java, ConnectivityManager.NetworkCallback::class.java, Handler::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "ConnectivityManager.requestNetwork (${param.args[0]}, ${param.args[1]}, ${param.args[2]})")
-            }
-        })
-
-        XposedHelpers.findAndHookMethod(ConnectivityManager::class.java, "requestNetwork", NetworkRequest::class.java, PendingIntent::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "ConnectivityManager.requestNetwork (${param.args[0]}, ${param.args[1]})")
-            }
-        })
-
-        XposedHelpers.findAndHookMethod(ConnectivityManager::class.java, "requestNetwork", NetworkRequest::class.java, ConnectivityManager.NetworkCallback::class.java, Handler::class.java, Int::class.java, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                Log.i(TAG, "ConnectivityManager.requestNetwork (${param.args[0]}, ${param.args[1]}, ${param.args[2]}, ${param.args[3]})")
-            }
-        })
+        }
     }
 }
